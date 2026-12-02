@@ -5,6 +5,8 @@ const {applyRules}=require('./core');
 test('German search localizes defaults and honors custom keywords',()=>{
   const words=searchKeywords({language:'de',audience:'female',topic:'fashion outfit styling',keywords:'outfit ideas\nfashion haul\n日常コーデ\nmeine Kleidung'});
   assert.equal(words.length,3);assert.ok(words.every(w=>w.includes('Deutsch')&&!w.includes('women female')&&!w.includes('日常')));assert.ok(words[2].includes('meine Kleidung'));
+  const query=searchKeywords({language:'de',audience:'female',topic:'fashion outfit styling',keywords:'outfit ideas',region:'USA UK Europe'})[0];
+  assert.ok(query.includes('deutschsprachig'));assert.ok(!query.includes('USA UK Europe'));assert.ok(!query.includes('fashion outfit styling'));
 });
 test('language detection distinguishes German and English without using country',async()=>{
   const de=await detectLanguage({country:'US',description:'Hallo und herzlich willkommen auf meinem Kanal! Hier zeige ich euch meine liebsten Outfits und neue Kleidung. Ich freue mich sehr, dass ihr dabei seid. Heute sprechen wir über die schönsten Kleider für den Winter.'});

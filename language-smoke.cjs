@@ -1,6 +1,6 @@
 const {app}=require('electron');const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const dir=path.join(__dirname,'.smoke-data','language-'+Date.now());app.setPath('userData',dir);fs.mkdirSync(dir,{recursive:true});
-fs.writeFileSync(path.join(dir,'discovery.json'),JSON.stringify({config:{mode:'api',language:'en'},rows:[],jobs:[{type:'search',keyword:'old English query'}],logs:[]}));
+fs.writeFileSync(path.join(dir,'discovery.json'),JSON.stringify({config:{mode:'api',language:'de'},rows:[],jobs:[{type:'search',keyword:'old English query'}],logs:[]}));
 let query;
 global.fetch=async url=>{if(typeof url==='string')throw Error('skip update');const endpoint=url.pathname.split('/').pop();let body;
  if(endpoint==='search'){query=url.searchParams.get('q');assert.equal(url.searchParams.get('relevanceLanguage'),'de');body={items:['DE','EN'].map(id=>({id:{channelId:id},snippet:{title:id}}))};}

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {numberFromLabel,csv,applyRules} = require('./core');
 const {searchKeywords,detectLanguage,profiles}=require('./language');
+const {migrateQueue,bounded}=require('./runner');
 const {fetchUpdate,localDay,shouldNotify}=require('./updates');
 let checkingUpdate,latestUpdate;
 async function checkUpdate(manual=false){
@@ -37,15 +38,16 @@ function getBrowser(){
 }
 async function checkpoint(){while(paused&&!stopping)await sleep(300);if(stopping)throw new Error('任务已停止');if(state.config.mode!=='api'&&(!browser||browser.isDestroyed()))throw new Error('浏览器已关闭，任务停止');}
 async function wait(ms){for(let t=0;t<ms;t+=250){await checkpoint();await sleep(Math.min(250,ms-t));}}
-async function page(url){await checkpoint();await browser.loadURL(url);await wait(3500);const body=await browser.webContents.executeJavaScript('document.body.innerText');if(/unusual traffic|不是机器人|确认您不是|Sign in to confirm|consent.youtube.com/i.test(body+' '+browser.webContents.getURL())){paused=true;log('页面需要人工确认，请在浏览器处理后点击继续');await checkpoint();}}
+async function readPage(script){return bounded(browser.webContents.executeJavaScript(script),{checkpoint,timeout:10000});}
+async function page(url){await checkpoint();state.phase='正在加载页面（最长30秒）';emit();await bounded(browser.loadURL(url),{checkpoint,timeout:30000,onTimeout:()=>browser.webContents.stop()});await wait(3500);const body=await readPage('document.body.innerText');if(/unusual traffic|不是机器人|确认您不是|Sign in to confirm|consent.youtube.com/i.test(body+' '+browser.webContents.getURL())){paused=true;log('页面需要人工确认，请在浏览器处理后点击继续');await checkpoint();}}
 async function delay(){await wait(state.config.interval*1000);}
 async function readDescription(url){
   await delay();await page(url.replace(/\/$/,'')+'/about');
   const extract=`(()=>{const metadata=window.ytInitialData?.metadata?.channelMetadataRenderer;if(typeof metadata?.description==='string')return metadata.description;const root=document.querySelector('ytd-about-channel-renderer');const node=root?.querySelector('#description-container,#description');return node?node.innerText:null;})()`;
-  let description=await browser.webContents.executeJavaScript(extract);
+  let description=await readPage(extract);
   if(description===null){
-    await browser.webContents.executeJavaScript(`document.querySelector('yt-description-preview-view-model button:not([disabled]),yt-description-preview-view-model, #channel-header-container #description')?.click()`);
-    await wait(2000);description=await browser.webContents.executeJavaScript(extract);
+    await readPage(`document.querySelector('yt-description-preview-view-model button:not([disabled]),yt-description-preview-view-model, #channel-header-container #description')?.click()`);
+    await wait(2000);description=await readPage(extract);
   }
   return {description:description||'',descriptionStatus:description===null?'待核实':'已读取'};
 }
@@ -76,16 +78,19 @@ async function apiJob(job){
   Object.assign(row,await detectLanguage(row));
   applyRules(row,state.config);state.rows.push(row);state.jobs.shift();
 }
-async function run(){
-  active=true;stopping=false;paused=false;if(state.config.mode!=='api')getBrowser();emit();
+async function run(onlyRefresh=false){
+  active=true;stopping=false;paused=false;state.taskStatus='运行中';emit();
   try{
-    while(state.jobs.length){
+    if(!onlyRefresh&&migrateQueue(state))log('已迁移旧队列，按当前语言重新搜索');
+    if(state.config.mode!=='api')getBrowser();
+    while(state.jobs.length&&(!onlyRefresh||state.jobs[0].rowId)){
       const job=state.jobs[0];await checkpoint();
+      try{
       if(state.config.mode==='api'){await apiJob(job);}
       else if(job.type==='search'){
         log('搜索：'+job.keyword);await page('https://www.youtube.com/results?search_query='+encodeURIComponent(job.keyword)+(state.config.language?'&hl='+encodeURIComponent(state.config.language):''));
         let found=[];
-        for(let i=0;i<state.config.scrolls;i++){await checkpoint();found.push(...await browser.webContents.executeJavaScript(extractSearch));await browser.webContents.executeJavaScript('window.scrollBy(0,850)');await wait(2200);}
+        for(let i=0;i<state.config.scrolls;i++){await checkpoint();found.push(...await readPage(extractSearch));await readPage('window.scrollBy(0,850)');await wait(2200);}
         if(!found.length)throw Error('搜索页没有识别到频道，请在浏览器检查同意提示、网络或页面结构后续跑');
         const seen=new Set([...state.rows.map(x=>x.url),...state.jobs.filter(x=>x.url).map(x=>x.url)]);
         const channels=found.filter(x=>{if(!/^https:\/\/www\.youtube\.com\/(?:@|channel\/)/.test(x.url)||seen.has(x.url))return false;seen.add(x.url);return true;}).slice(0,state.config.perKeyword);
@@ -96,21 +101,27 @@ async function run(){
         state.jobs.shift();
       }else{
         log('查看频道：'+job.name);await page(job.url.replace(/\/$/,'')+'/videos');
-        let info=await browser.webContents.executeJavaScript(extractChannel);
-        if(!info.subscriberLabel&&!info.viewLabels.length){await wait(5000);info=await browser.webContents.executeJavaScript(extractChannel);}
+        let info=await readPage(extractChannel);
+        if(!info.subscriberLabel&&!info.viewLabels.length){await wait(5000);info=await readPage(extractChannel);}
         const views=info.viewLabels.map(numberFromLabel).filter(x=>x!=null);
         const row={id:require('node:crypto').randomUUID(),name:info.title||job.name,url:job.url,keyword:job.keyword,subscriberLabel:info.subscriberLabel,subscribers:numberFromLabel(info.subscriberLabel),viewLabels:info.viewLabels,averageViews:views.length?Math.round(views.reduce((a,b)=>a+b,0)/views.length):null,sampleSize:views.length,status:'待评估',notes:'',checkedAt:new Date().toISOString()};
-        row.videoTitles=await browser.webContents.executeJavaScript(`Array.from(document.querySelectorAll('ytd-rich-item-renderer #video-title,ytd-rich-item-renderer .yt-lockup-metadata-view-model__title')).slice(0,10).map(x=>x.textContent.trim()).filter(Boolean)`);
+        row.videoTitles=await readPage(`(()=>{const titles=Array.from(document.querySelectorAll('ytd-rich-item-renderer #video-title,ytd-rich-item-renderer .yt-lockup-metadata-view-model__title,yt-lockup-view-model h3')).slice(0,10).map(x=>x.textContent.trim()).filter(Boolean);if(titles.length)return titles;const found=[];function visit(x){if(!x||typeof x!=='object'||found.length>=10)return;const title=x.videoRenderer?.title;const content=title?.simpleText||title?.runs?.map(r=>r.text).join('')||x.lockupViewModel?.metadata?.lockupMetadataViewModel?.title?.content;if(content)found.push(content);for(const child of Object.values(x))visit(child);}visit(window.ytInitialData);return [...new Set(found)];})()`);
         Object.assign(row,await readDescription(job.url));Object.assign(row,await detectLanguage(row));applyRules(row,state.config);state.rows.push(row);state.jobs.shift();
         if(row.excluded)log('已排除 '+row.name+'：'+row.exclusionReason);
         else if(row.descriptionStatus==='待核实')log('简介未读取完整：'+row.name+'，需人工核实');
         if(!row.subscriberLabel&&!views.length)log('未识别到公开指标，已保存为待人工核实');
       }
-      save();emit();if(state.jobs.length)await delay();
+      }catch(e){
+        if(e.code!=='STEP_TIMEOUT')throw e;
+        state.failedJobs=state.failedJobs||[];state.failedJobs.push({...job,error:e.message});state.jobs.shift();
+        log('已跳过超时任务：'+(job.name||job.keyword)+'；点击「重试失败任务」可重试');
+      }
+      save();emit();if(state.jobs.length&&(!onlyRefresh||state.jobs[0].rowId)){state.phase='等待访问间隔 '+state.config.interval+' 秒';emit();await delay();}
     }
-    log('本轮任务完成');
-  }catch(e){log(e.message.startsWith('任务已停止')?e.message:'任务暂停：'+e.message.replace(/https?:\/\/\S+/g,'[页面]'));}
-  finally{active=false;paused=false;stopping=false;save();emit();}
+    state.taskStatus=state.jobs.length?'补查完成，搜索待继续':'已完成';
+    log(state.taskStatus+'：候选 '+state.rows.filter(r=>!r.excluded).length+'，已排除 '+state.rows.filter(r=>r.excluded).length+'，失败 '+(state.failedJobs||[]).length);
+  }catch(e){state.taskStatus=stopping?'已停止':'任务中断，可继续';log(e.message.startsWith('任务已停止')?e.message:'任务暂停：'+e.message.replace(/https?:\/\/\S+/g,'[页面]'));}
+  finally{active=false;paused=false;stopping=false;state.phase='';save();emit();}
 }
 app.whenReady().then(async()=>{
   file=path.join(app.getPath('userData'),'discovery.json');
@@ -132,7 +143,7 @@ app.whenReady().then(async()=>{
       if(cfg.maxSubs&&cfg.maxSubs<cfg.minSubs)throw Error('订阅上限不能低于下限');
       if(cfg.language&&!profiles[cfg.language])throw Error('请选择有效语言');
       const words=searchKeywords(cfg);if(!words.length)throw Error('请填写关键词');
-      if((state.config.language||'')!==(cfg.language||'')){state.jobs=[];log('语言已修改，重新建立搜索队列');}
+      if((state.config.language||'')!==(cfg.language||'')){state.jobs=[];state.queueLanguage=undefined;log('语言已修改，重新建立搜索队列');}
       state.config=cfg;for(const row of state.rows){Object.assign(row,await detectLanguage(row));applyRules(row,cfg);}
       if(!state.jobs.length)state.jobs=words.map(keyword=>({type:'search',keyword}));save();void run();
     }
@@ -143,9 +154,10 @@ app.whenReady().then(async()=>{
       const refresh=state.config.mode==='api'?[]:missing;
       state.jobs.unshift(...refresh.map(r=>({type:'channel',rowId:r.id,name:r.name,url:r.url})));
       log('规则已保存：排除 '+state.rows.filter(r=>r.excluded).length+' 个频道；简介待核实 '+missing.length+' 个，安排浏览器补查 '+refresh.length+' 个');
-      save();emit();if(refresh.length)void run();
+      save();emit();if(refresh.length)void run(true);
     }
-    if(name==='stop'){stopping=true;paused=false;emit();}
+    if(name==='stop'){stopping=true;paused=false;if(browser&&!browser.isDestroyed())browser.webContents.stop();emit();}
+    if(name==='retry'&&!active){state.jobs.unshift(...(state.failedJobs||[]));state.failedJobs=[];save();void run();}
     if(name==='reset'&&!active){state.jobs=[];save();emit();}
     if(name==='update'){const row=state.rows.find(r=>r.id===data.id);if(row){row.status=String(data.status);row.notes=String(data.notes);save();emit();}}
     if(name==='open'&&/^https:\/\/www\.youtube\.com\/(?:@|channel\/)/.test(data))await shell.openExternal(data);

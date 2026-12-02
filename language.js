@@ -1,5 +1,5 @@
 const profiles={
-  de:['Deutsch','Frauen','Mode Outfits Styling','Schminken Kosmetik','Alltag Lifestyle','Outfit Ideen','Mode Haul'],
+  de:['Deutsch deutschsprachig','Damen','Mode Kleidung kombinieren','Schminken Kosmetik','Alltag','Kleidung kombinieren','Mode Einkauf Ausbeute'],
   en:['English','women female','fashion outfit styling','beauty makeup','lifestyle','outfit ideas','fashion haul'],
   fr:['français','femmes','mode tenues style','beauté maquillage','vie quotidienne','idées de tenues','haul mode'],
   ja:['日本語','女性','ファッション コーデ','美容 メイク','暮らし','日常コーデ','購入品 ファッション'],
@@ -11,7 +11,8 @@ function searchKeywords(config){
   const defaults=['outfit ideas','fashion haul','日常コーデ','데일리룩'];
   return [...new Set(config.keywords.split('\n').map(x=>x.trim()).filter(Boolean).map(word=>{
     if(p&&defaults.includes(word))word=word==='fashion haul'?p[6]:p[5];
-    return [word,config.audience==='female'?(p?.[1]||'women female'):'',topic,config.region||'',p?.[0]||''].filter(Boolean).join(' ');
+    const region=config.language==='de'?({'USA UK Europe':'Europa',Europe:'Europa','Germany Deutschland':'Deutschland',UK:'Großbritannien',USA:'USA'}[config.region]||config.region):config.region;
+    return [word,config.audience==='female'?(p?.[1]||'women female'):'',topic,region||'',p?.[0]||''].filter(Boolean).join(' ');
   }))];
 }
 async function detectLanguage(row){
