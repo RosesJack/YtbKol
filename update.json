@@ -1,0 +1,5 @@
+{
+  "version": "0.2.4",
+  "url": "https://github.com/RosesJack/YtbKol/raw/refs/heads/main/releases/v0.2.4-2026-12-02/KOL-Finder-0.2.4.exe",
+  "notes": "修复检查更新失败：使用系统网络代理，加入备用更新地址和具体错误提示；包含语言筛选及简介屏蔽修复。"
+}

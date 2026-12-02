@@ -1,7 +1,7 @@
 const {app}=require('electron');
 const path=require('node:path'),fs=require('node:fs');
 const dir=path.join(__dirname,'.smoke-data','api-'+Date.now());app.setPath('userData',dir);
-const payloads={search:{items:[{id:{channelId:'UC_TEST'},snippet:{title:'Test Fashion'}}]},channels:{items:[{snippet:{title:'Test Fashion',country:'US',description:'Managed by Example Agency'},statistics:{subscriberCount:'25000',hiddenSubscriberCount:false},contentDetails:{relatedPlaylists:{uploads:'UU_TEST'}}}]},playlistItems:{items:[{contentDetails:{videoId:'v1'}},{contentDetails:{videoId:'v2'}}]},videos:{items:[{statistics:{viewCount:'10000'}},{statistics:{viewCount:'20000'}}]}};
+const payloads={search:{items:[{id:{channelId:'UC_TEST'},snippet:{title:'Test Fashion'}}]},channels:{items:[{snippet:{title:'Test Fashion',country:'US',description:'Managed by Example Agency'},statistics:{subscriberCount:'25000',hiddenSubscriberCount:false},contentDetails:{relatedPlaylists:{uploads:'UU_TEST'}}}]},playlistItems:{items:[{contentDetails:{videoId:'v1'}},{contentDetails:{videoId:'v2'}}]},videos:{items:[{snippet:{title:'My favorite outfits',defaultAudioLanguage:'en'},statistics:{viewCount:'10000'}},{snippet:{title:'Winter fashion',defaultAudioLanguage:'en-US'},statistics:{viewCount:'20000'}}]}};
 global.fetch=async url=>({ok:true,json:async()=>payloads[url.pathname.split('/').pop()]});
 app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',async()=>{
   try{

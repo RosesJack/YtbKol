@@ -1,0 +1,2 @@
+const {app}=require('electron');
+app.whenReady().then(async()=>{try{const {detectLanguage}=require('./dist/win-unpacked/resources/app.asar/language.js');const r=await detectLanguage({description:'Hallo und herzlich willkommen auf meinem Kanal! Hier zeige ich euch meine liebsten Outfits und neue Kleidung. Ich freue mich sehr, dass ihr dabei seid. Heute sprechen wir über die schönsten Kleider für den Winter.'});if(r.detectedLanguage!=='de')throw Error('Packaged detection failed');console.log('PACKAGED LANGUAGE PASS');app.exit(0);}catch(e){console.error(e);app.exit(1);}});

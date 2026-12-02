@@ -8,11 +8,12 @@ function numberFromLabel(text) {
   return Number.isFinite(value) ? Math.round(value) : null;
 }
 function csv(rows) {
-  const columns = ['name','url','keyword','country','description','descriptionStatus','excluded','excludedTerms','subscribers','averageViews','sampleSize','subscriberLabel','viewLabels','matches','status','notes','checkedAt'];
+  const columns = ['name','url','keyword','country','detectedLanguage','languageStatus','languageEvidence','description','descriptionStatus','excluded','excludedTerms','exclusionReason','subscribers','averageViews','sampleSize','subscriberLabel','viewLabels','matches','status','notes','checkedAt'];
   const quote = x => '"' + String(typeof x === 'object' ? JSON.stringify(x) : x ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g,'""') + '"';
   return '\ufeff' + [columns, ...rows.map(r => columns.map(c => r[c]))].map(r => r.map(quote).join(',')).join('\r\n');
 }
 function qualifies(row, config) {
+  if(config.language&&row.detectedLanguage!==config.language)return false;
   if (excludedTerms(row.description, config.excludeTerms).length) return false;
   if (parseTerms(config.excludeTerms).length && row.descriptionStatus !== '已读取') return false;
   if (config.minSubs || config.maxSubs) {
@@ -29,7 +30,9 @@ function excludedTerms(description, value) {
 }
 function applyRules(row, config) {
   row.excludedTerms = excludedTerms(row.description, config.excludeTerms);
-  row.excluded = row.excludedTerms.length > 0;
+  row.languageStatus=!config.language?'不限':!row.detectedLanguage?'待核实':row.detectedLanguage===config.language?'匹配':'不匹配';
+  row.exclusionReason=[row.excludedTerms.length?'简介命中 '+row.excludedTerms.join('、'):'',row.languageStatus==='不匹配'?'语言不匹配：'+row.detectedLanguage:row.languageStatus==='待核实'?'语言待核实':''].filter(Boolean).join('；');
+  row.excluded = row.exclusionReason.length > 0;
   row.matches = qualifies(row, config);
   return row;
 }
